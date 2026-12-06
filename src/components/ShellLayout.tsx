@@ -10,7 +10,9 @@ import {
   ChevronRight,
   Handshake,
   Home,
+  LogIn,
   LogOut,
+  Mail,
   Menu,
   Plus,
   RefreshCw,
@@ -36,6 +38,8 @@ export function ShellLayout({
   onNavigate,
   role,
   activeExecName,
+  isSignedIn,
+  emailVerified,
   userEmail,
   userName,
   userPhotoUrl,
@@ -44,6 +48,7 @@ export function ShellLayout({
   onQuickCreate,
   onOpenAiCopilot,
   onOpenSwitchRole,
+  onOpenSignInWindow,
   onSignOut,
   onResetDemoData,
   children,
@@ -52,6 +57,8 @@ export function ShellLayout({
   onNavigate: (section: AppSection) => void;
   role: UserRole;
   activeExecName: string;
+  isSignedIn: boolean;
+  emailVerified: boolean;
   userEmail: string;
   userName: string;
   userPhotoUrl?: string | null;
@@ -60,6 +67,7 @@ export function ShellLayout({
   onQuickCreate: (kind: 'lead' | 'testDrive' | 'deal' | 'customer' | 'service') => void;
   onOpenAiCopilot: () => void;
   onOpenSwitchRole: () => void;
+  onOpenSignInWindow: () => void;
   onSignOut: () => void;
   onResetDemoData: () => void;
   children: React.ReactNode;
@@ -487,6 +495,27 @@ export function ShellLayout({
               <span className="hidden sm:inline">Ask AI</span>
             </button>
 
+            {/* Direct Sign-In Window Button when signed out or unverified */}
+            {!isSignedIn ? (
+              <button
+                type="button"
+                onClick={onOpenSignInWindow}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0A2540] text-white text-xs font-semibold hover:bg-[#13385E] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In</span>
+              </button>
+            ) : !emailVerified ? (
+              <button
+                type="button"
+                onClick={onOpenSignInWindow}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold hover:bg-amber-100 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Verify Email</span>
+              </button>
+            ) : null}
+
             {/* User Avatar & Role Switch */}
             <div className="relative">
               <button
@@ -519,17 +548,34 @@ export function ShellLayout({
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-60 bg-white rounded-xl border border-blue-100 shadow-lg py-2 z-50">
+                <div className="absolute right-0 mt-1.5 w-64 bg-white rounded-xl border border-blue-100 shadow-lg py-2 z-50">
                   <div className="px-3.5 py-2 border-b border-blue-50">
                     <div className="text-xs font-semibold text-[#0A2540] truncate">
-                      {userName}
+                      {isSignedIn ? userName : 'Demo Preview User'}
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate">{userEmail}</div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {isSignedIn ? userEmail : 'Not signed in'}
+                    </div>
                     <div className="text-[11px] font-medium text-[#0B5FFF] mt-0.5">
                       Role: {role}
                       {role === 'Sales Executive' ? ` (${activeExecName})` : ''}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      onOpenSignInWindow();
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[#0A2540] hover:bg-[#F4F8FF] flex items-center gap-2 cursor-pointer"
+                  >
+                    <LogIn className="w-3.5 h-3.5 text-[#0B5FFF]" />
+                    {isSignedIn
+                      ? emailVerified
+                        ? 'Open Sign-In Window / Switch Account'
+                        : 'Verify Email / Switch Account'
+                      : 'Open Sign-In Window'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -552,17 +598,19 @@ export function ShellLayout({
                     <RefreshCw className="w-3.5 h-3.5 text-[#0B5FFF]" />
                     Reset demo data
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserMenuOpen(false);
-                      onSignOut();
-                    }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50 flex items-center gap-2 cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    Sign out
-                  </button>
+                  {isSignedIn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        onSignOut();
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Sign out
+                    </button>
+                  )}
                 </div>
               )}
             </div>

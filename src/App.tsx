@@ -23,8 +23,8 @@ import { AppSection, Lead, ReportTab, UserRole } from './types/crm';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   RolePickerModal,
-  SignInScreen,
-  VerifyEmailScreen,
+  SignInWindow,
+  VerifyEmailWindow,
 } from './components/AuthGate';
 import { GlobalSearchResult, ShellLayout } from './components/ShellLayout';
 import { AiCopilotDrawer } from './components/AiCopilotDrawer';
@@ -61,10 +61,12 @@ function DriveIqApp() {
     [store.data.users]
   );
 
-  // Firebase Auth + Role Picker state
+  // Firebase Auth + Sign-In Window + Role Picker state
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [emailVerified, setEmailVerified] = useState(false);
+  const [signInWindowOpen, setSignInWindowOpen] = useState(false);
+  const [verifyWindowOpen, setVerifyWindowOpen] = useState(false);
   const [signInLoading, setSignInLoading] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
@@ -96,6 +98,8 @@ function DriveIqApp() {
       setFirebaseUser(user);
       setEmailVerified(Boolean(user?.emailVerified));
       if (user && user.emailVerified) {
+        setSignInWindowOpen(false);
+        setVerifyWindowOpen(false);
         try {
           const saved = await loadUserProfile(user.uid);
           if (saved) {
@@ -106,7 +110,14 @@ function DriveIqApp() {
           // Non-fatal if first-time profile isn't created yet
         }
         setRoleModalOpen(true);
+      } else if (user && !user.emailVerified) {
+        setSignInWindowOpen(false);
+        setVerifyWindowOpen(true);
+        setRolePicked(false);
+        setRoleModalOpen(false);
       } else {
+        setSignInWindowOpen(true);
+        setVerifyWindowOpen(false);
         setRolePicked(false);
         setRoleModalOpen(false);
       }
@@ -115,12 +126,39 @@ function DriveIqApp() {
     return unsubscribe;
   }, []);
 
+  const handleOpenSignInWindow = () => {
+    setSignInError(null);
+    setSignInNotice(null);
+    if (firebaseUser && !emailVerified) {
+      setVerifyWindowOpen(true);
+    } else {
+      setSignInWindowOpen(true);
+    }
+  };
+
+  const handleOpenAiCopilot = () => {
+    if (!firebaseUser) {
+      setSignInError(null);
+      setSignInNotice('Sign in to unlock Ask AI Copilot and showroom insights.');
+      setSignInWindowOpen(true);
+      return;
+    }
+    if (!emailVerified) {
+      setSignInError(null);
+      setSignInNotice('Verify your email address to unlock Ask AI Copilot.');
+      setVerifyWindowOpen(true);
+      return;
+    }
+    setAiDrawerOpen(true);
+  };
+
   const handleGoogleSignIn = async () => {
     setSignInLoading(true);
     setSignInError(null);
     setSignInNotice(null);
     try {
       await signInWithPopup(auth, googleProvider);
+      setSignInWindowOpen(false);
     } catch (err) {
       setSignInError(formatAuthError(err));
     } finally {
@@ -134,6 +172,7 @@ function DriveIqApp() {
     setSignInNotice(null);
     try {
       await signInWithEmailAndPassword(auth, email.trim(), password);
+      setSignInWindowOpen(false);
     } catch (err) {
       setSignInError(formatAuthError(err));
     } finally {
@@ -188,6 +227,8 @@ function DriveIqApp() {
       if (auth.currentUser.emailVerified) {
         setFirebaseUser(auth.currentUser);
         setEmailVerified(true);
+        setVerifyWindowOpen(false);
+        setSignInWindowOpen(false);
         try {
           const saved = await loadUserProfile(auth.currentUser.uid);
           if (saved) {
@@ -236,7 +277,7 @@ function DriveIqApp() {
       setActiveSection('customers');
     }
 
-    if (firebaseUser) {
+    if (firebaseUser && emailVerified) {
       try {
         await saveUserProfile({
           uid: firebaseUser.uid,
@@ -254,7 +295,9 @@ function DriveIqApp() {
   const handleSignOut = async () => {
     setSignInError(null);
     setSignInNotice(null);
+    setAiDrawerOpen(false);
     await signOut(auth);
+    setSignInWindowOpen(true);
   };
 
   const activeExecName = useMemo(
@@ -322,9 +365,162 @@ function DriveIqApp() {
     );
   }
 
-  if (!firebaseUser) {
-    return (
-      <SignInScreen
+  return (
+    <>
+      <ShellLayout
+        activeSection={activeSection}
+        onNavigate={handleNavigate}
+        role={role}
+        activeExecName={activeExecName}
+        isSignedIn={Boolean(firebaseUser)}
+        emailVerified={emailVerified}
+        userEmail={firebaseUser?.email ?? ''}
+        userName={firebaseUser?.displayName ?? 'Showroom User'}
+        userPhotoUrl={firebaseUser?.photoURL}
+        data={store.data}
+        onSelectSearchResult={handleSearchSelect}
+        onQuickCreate={handleQuickCreate}
+        onOpenAiCopilot={handleOpenAiCopilot}
+        onOpenSwitchRole={() => setRoleModalOpen(true)}
+        onOpenSignInWindow={handleOpenSignInWindow}
+        onSignOut={handleSignOut}
+        onResetDemoData={store.resetDemoData}
+      >
+        {activeSection === 'home' && (
+          <HomeDashboard
+            data={store.data}
+            role={role}
+            activeExecId={activeExecId}
+            onNavigate={handleNavigate}
+            onOpenReport={(tab) => {
+              setActiveReportTab(tab);
+              setActiveSection('reports');
+            }}
+            onOpenRecord={(type, id) => {
+              if (type === 'lead') {
+                setActiveSection('leads');
+                setSelectedLeadId(id);
+              } else if (type === 'deal') {
+                setActiveSection('deals');
+                setSelectedDealId(id);
+              } else if (type === 'customer') {
+                setActiveSection('customers');
+                setSelectedCustomerId(id);
+              } else {
+                setActiveSection('testDrives');
+              }
+            }}
+            onQuickCreate={handleQuickCreate}
+            onOpenAiCopilot={handleOpenAiCopilot}
+          />
+        )}
+
+        {activeSection === 'leads' && (
+          <LeadsModule
+            store={store}
+            role={role}
+            activeExecId={activeExecId}
+            actorName={actorName}
+            selectedLeadId={selectedLeadId}
+            onSelectLead={setSelectedLeadId}
+            openNewTrigger={newLeadTrigger}
+            onClearNewTrigger={() => setNewLeadTrigger(false)}
+            onBookTestDriveForLead={(lead) => {
+              setPrefillTestDriveLead(lead);
+              setActiveSection('testDrives');
+            }}
+            onNavigateToDeal={(dealId) => {
+              setActiveSection('deals');
+              setSelectedDealId(dealId);
+            }}
+          />
+        )}
+
+        {activeSection === 'testDrives' && (
+          <TestDrivesModule
+            store={store}
+            role={role}
+            activeExecId={activeExecId}
+            prefillLead={prefillTestDriveLead}
+            openNewTrigger={newTestDriveTrigger}
+            onClearTriggers={() => {
+              setNewTestDriveTrigger(false);
+              setPrefillTestDriveLead(null);
+            }}
+          />
+        )}
+
+        {activeSection === 'deals' && (
+          <DealsModule
+            store={store}
+            role={role}
+            activeExecId={activeExecId}
+            actorName={actorName}
+            selectedDealId={selectedDealId}
+            onSelectDeal={setSelectedDealId}
+            openNewTrigger={newDealTrigger}
+            onClearNewTrigger={() => setNewDealTrigger(false)}
+            onOpenCustomer={(custId) => {
+              setActiveSection('customers');
+              setSelectedCustomerId(custId);
+            }}
+          />
+        )}
+
+        {activeSection === 'customers' && (
+          <CustomersModule
+            store={store}
+            role={role}
+            activeExecId={activeExecId}
+            actorName={actorName}
+            selectedCustomerId={selectedCustomerId}
+            onSelectCustomer={setSelectedCustomerId}
+            openNewCustomerTrigger={newCustomerTrigger}
+            openNewServiceTrigger={newServiceTrigger}
+            onClearTriggers={() => {
+              setNewCustomerTrigger(false);
+              setNewServiceTrigger(false);
+            }}
+            onNavigateToDeal={(dealId) => {
+              setActiveSection('deals');
+              setSelectedDealId(dealId);
+            }}
+          />
+        )}
+
+        {activeSection === 'vehicles' && <VehiclesModule store={store} role={role} />}
+
+        {activeSection === 'reports' && (
+          <ReportsModule
+            data={store.data}
+            role={role}
+            activeExecId={activeExecId}
+            activeTab={activeReportTab}
+            onChangeTab={setActiveReportTab}
+          />
+        )}
+
+        {activeSection === 'demoGuide' && (
+          <DemoGuideModule
+            role={role}
+            onNavigate={handleNavigate}
+            onOpenSwitchRole={() => setRoleModalOpen(true)}
+            onOpenAiCopilot={handleOpenAiCopilot}
+            onOpenNewLead={() => handleQuickCreate('lead')}
+          />
+        )}
+      </ShellLayout>
+
+      {/* Sign-In Window Modal */}
+      <SignInWindow
+        open={signInWindowOpen}
+        onClose={() => {
+          setSignInWindowOpen(false);
+          setSignInError(null);
+          setSignInNotice(null);
+        }}
+        isSignedIn={Boolean(firebaseUser)}
+        currentEmail={firebaseUser?.email}
         onGoogleSignIn={handleGoogleSignIn}
         onEmailSignIn={handleEmailSignIn}
         onEmailSignUp={handleEmailSignUp}
@@ -333,13 +529,12 @@ function DriveIqApp() {
         error={signInError}
         notice={signInNotice}
       />
-    );
-  }
 
-  if (!emailVerified) {
-    return (
-      <VerifyEmailScreen
-        email={firebaseUser.email ?? ''}
+      {/* Verify Email Window Modal */}
+      <VerifyEmailWindow
+        open={Boolean(firebaseUser && !emailVerified && verifyWindowOpen)}
+        onClose={() => setVerifyWindowOpen(false)}
+        email={firebaseUser?.email ?? ''}
         loading={signInLoading}
         error={signInError}
         notice={signInNotice}
@@ -347,165 +542,20 @@ function DriveIqApp() {
         onResendVerification={handleResendVerification}
         onSignOut={handleSignOut}
       />
-    );
-  }
-
-  return (
-    <>
-      {rolePicked && (
-        <ShellLayout
-          activeSection={activeSection}
-          onNavigate={handleNavigate}
-          role={role}
-          activeExecName={activeExecName}
-          userEmail={firebaseUser.email ?? ''}
-          userName={firebaseUser.displayName ?? 'Showroom User'}
-          userPhotoUrl={firebaseUser.photoURL}
-          data={store.data}
-          onSelectSearchResult={handleSearchSelect}
-          onQuickCreate={handleQuickCreate}
-          onOpenAiCopilot={() => setAiDrawerOpen(true)}
-          onOpenSwitchRole={() => setRoleModalOpen(true)}
-          onSignOut={handleSignOut}
-          onResetDemoData={store.resetDemoData}
-        >
-          {activeSection === 'home' && (
-            <HomeDashboard
-              data={store.data}
-              role={role}
-              activeExecId={activeExecId}
-              onNavigate={handleNavigate}
-              onOpenReport={(tab) => {
-                setActiveReportTab(tab);
-                setActiveSection('reports');
-              }}
-              onOpenRecord={(type, id) => {
-                if (type === 'lead') {
-                  setActiveSection('leads');
-                  setSelectedLeadId(id);
-                } else if (type === 'deal') {
-                  setActiveSection('deals');
-                  setSelectedDealId(id);
-                } else if (type === 'customer') {
-                  setActiveSection('customers');
-                  setSelectedCustomerId(id);
-                } else {
-                  setActiveSection('testDrives');
-                }
-              }}
-              onQuickCreate={handleQuickCreate}
-              onOpenAiCopilot={() => setAiDrawerOpen(true)}
-            />
-          )}
-
-          {activeSection === 'leads' && (
-            <LeadsModule
-              store={store}
-              role={role}
-              activeExecId={activeExecId}
-              actorName={actorName}
-              selectedLeadId={selectedLeadId}
-              onSelectLead={setSelectedLeadId}
-              openNewTrigger={newLeadTrigger}
-              onClearNewTrigger={() => setNewLeadTrigger(false)}
-              onBookTestDriveForLead={(lead) => {
-                setPrefillTestDriveLead(lead);
-                setActiveSection('testDrives');
-              }}
-              onNavigateToDeal={(dealId) => {
-                setActiveSection('deals');
-                setSelectedDealId(dealId);
-              }}
-            />
-          )}
-
-          {activeSection === 'testDrives' && (
-            <TestDrivesModule
-              store={store}
-              role={role}
-              activeExecId={activeExecId}
-              prefillLead={prefillTestDriveLead}
-              openNewTrigger={newTestDriveTrigger}
-              onClearTriggers={() => {
-                setNewTestDriveTrigger(false);
-                setPrefillTestDriveLead(null);
-              }}
-            />
-          )}
-
-          {activeSection === 'deals' && (
-            <DealsModule
-              store={store}
-              role={role}
-              activeExecId={activeExecId}
-              actorName={actorName}
-              selectedDealId={selectedDealId}
-              onSelectDeal={setSelectedDealId}
-              openNewTrigger={newDealTrigger}
-              onClearNewTrigger={() => setNewDealTrigger(false)}
-              onOpenCustomer={(custId) => {
-                setActiveSection('customers');
-                setSelectedCustomerId(custId);
-              }}
-            />
-          )}
-
-          {activeSection === 'customers' && (
-            <CustomersModule
-              store={store}
-              role={role}
-              activeExecId={activeExecId}
-              actorName={actorName}
-              selectedCustomerId={selectedCustomerId}
-              onSelectCustomer={setSelectedCustomerId}
-              openNewCustomerTrigger={newCustomerTrigger}
-              openNewServiceTrigger={newServiceTrigger}
-              onClearTriggers={() => {
-                setNewCustomerTrigger(false);
-                setNewServiceTrigger(false);
-              }}
-              onNavigateToDeal={(dealId) => {
-                setActiveSection('deals');
-                setSelectedDealId(dealId);
-              }}
-            />
-          )}
-
-          {activeSection === 'vehicles' && <VehiclesModule store={store} role={role} />}
-
-          {activeSection === 'reports' && (
-            <ReportsModule
-              data={store.data}
-              role={role}
-              activeExecId={activeExecId}
-              activeTab={activeReportTab}
-              onChangeTab={setActiveReportTab}
-            />
-          )}
-
-          {activeSection === 'demoGuide' && (
-            <DemoGuideModule
-              role={role}
-              onNavigate={handleNavigate}
-              onOpenSwitchRole={() => setRoleModalOpen(true)}
-              onOpenAiCopilot={() => setAiDrawerOpen(true)}
-              onOpenNewLead={() => handleQuickCreate('lead')}
-            />
-          )}
-        </ShellLayout>
-      )}
 
       {/* Role Picker Modal */}
       <RolePickerModal
-        open={roleModalOpen || !rolePicked}
+        open={roleModalOpen}
         onClose={() => setRoleModalOpen(false)}
-        canClose={rolePicked}
-        userEmail={firebaseUser.email ?? ''}
-        userName={firebaseUser.displayName ?? 'Showroom User'}
+        canClose={!firebaseUser || rolePicked}
+        isSignedIn={Boolean(firebaseUser)}
+        userEmail={firebaseUser?.email ?? ''}
+        userName={firebaseUser?.displayName ?? 'Showroom User'}
         currentRole={role}
         currentExecId={activeExecId}
         executives={executives}
         onConfirm={handleConfirmRole}
+        onOpenSignInWindow={handleOpenSignInWindow}
       />
 
       {/* Ask AI Copilot Drawer */}

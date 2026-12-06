@@ -1,0 +1,6 @@
+{
+  "name": "DriveIQ CRM",
+  "description": "Salesforce Lightning-style automotive showroom CRM for customer analytics, lead management, test drive scheduling, deal pipeline, and AI sales coaching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

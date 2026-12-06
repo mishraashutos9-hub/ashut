@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   User,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import { RotateCcw, X } from 'lucide-react';
 import {
@@ -16,7 +21,11 @@ import {
 import { useCrmStore } from './store/useCrmStore';
 import { AppSection, Lead, ReportTab, UserRole } from './types/crm';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { RolePickerModal, SignInScreen } from './components/AuthGate';
+import {
+  RolePickerModal,
+  SignInScreen,
+  VerifyEmailScreen,
+} from './components/AuthGate';
 import { GlobalSearchResult, ShellLayout } from './components/ShellLayout';
 import { AiCopilotDrawer } from './components/AiCopilotDrawer';
 import { HomeDashboard } from './components/HomeDashboard';
@@ -28,6 +37,23 @@ import { VehiclesModule } from './components/VehiclesModule';
 import { ReportsModule } from './components/ReportsModule';
 import { DemoGuideModule } from './components/DemoGuideModule';
 
+function formatAuthError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : 'Authentication failed.';
+  if (raw.includes('auth/operation-not-allowed')) {
+    return 'Email/Password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method → Email/Password).';
+  }
+  if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password')) {
+    return 'Invalid email or password. Please check your credentials and try again.';
+  }
+  if (raw.includes('auth/email-already-in-use')) {
+    return 'An account with this email already exists. Try signing in instead.';
+  }
+  if (raw.includes('auth/weak-password')) {
+    return 'Password should be at least 6 characters long.';
+  }
+  return raw;
+}
+
 function DriveIqApp() {
   const store = useCrmStore();
   const executives = useMemo(
@@ -38,8 +64,10 @@ function DriveIqApp() {
   // Firebase Auth + Role Picker state
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [signInLoading, setSignInLoading] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [signInNotice, setSignInNotice] = useState<string | null>(null);
 
   const [rolePicked, setRolePicked] = useState(false);
   const [roleModalOpen, setRoleModalOpen] = useState(false);
@@ -66,7 +94,8 @@ function DriveIqApp() {
     testConnection();
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
-      if (user) {
+      setEmailVerified(Boolean(user?.emailVerified));
+      if (user && user.emailVerified) {
         try {
           const saved = await loadUserProfile(user.uid);
           if (saved) {
@@ -89,12 +118,106 @@ function DriveIqApp() {
   const handleGoogleSignIn = async () => {
     setSignInLoading(true);
     setSignInError(null);
+    setSignInNotice(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setSignInError(
-        err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.'
-      );
+      setSignInError(formatAuthError(err));
+    } finally {
+      setSignInLoading(false);
+    }
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    setSignInLoading(true);
+    setSignInError(null);
+    setSignInNotice(null);
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+    } catch (err) {
+      setSignInError(formatAuthError(err));
+    } finally {
+      setSignInLoading(false);
+    }
+  };
+
+  const handleEmailSignUp = async (name: string, email: string, password: string) => {
+    setSignInLoading(true);
+    setSignInError(null);
+    setSignInNotice(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (name.trim()) {
+        await updateProfile(cred.user, { displayName: name.trim().slice(0, 80) });
+      }
+      await sendEmailVerification(cred.user);
+      setSignInNotice('Verification email sent. Please check your inbox.');
+    } catch (err) {
+      setSignInError(formatAuthError(err));
+    } finally {
+      setSignInLoading(false);
+    }
+  };
+
+  const handlePasswordReset = async (email: string) => {
+    if (!email.trim()) {
+      setSignInError('Enter your email address first to receive a password reset link.');
+      return;
+    }
+    setSignInLoading(true);
+    setSignInError(null);
+    setSignInNotice(null);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setSignInNotice(`Password reset link sent to ${email.trim()}.`);
+    } catch (err) {
+      setSignInError(formatAuthError(err));
+    } finally {
+      setSignInLoading(false);
+    }
+  };
+
+  const handleCheckVerified = async () => {
+    if (!auth.currentUser) return;
+    setSignInLoading(true);
+    setSignInError(null);
+    setSignInNotice(null);
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      if (auth.currentUser.emailVerified) {
+        setFirebaseUser(auth.currentUser);
+        setEmailVerified(true);
+        try {
+          const saved = await loadUserProfile(auth.currentUser.uid);
+          if (saved) {
+            setRole(saved.selectedRole);
+            setActiveExecId(saved.selectedExecutiveId);
+          }
+        } catch {
+          // Non-fatal
+        }
+        setRoleModalOpen(true);
+      } else {
+        setSignInError('Email is not verified yet. Please click the verification link in your inbox.');
+      }
+    } catch (err) {
+      setSignInError(formatAuthError(err));
+    } finally {
+      setSignInLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!auth.currentUser) return;
+    setSignInLoading(true);
+    setSignInError(null);
+    setSignInNotice(null);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setSignInNotice('Verification email resent. Please check your inbox or spam folder.');
+    } catch (err) {
+      setSignInError(formatAuthError(err));
     } finally {
       setSignInLoading(false);
     }
@@ -129,6 +252,8 @@ function DriveIqApp() {
   };
 
   const handleSignOut = async () => {
+    setSignInError(null);
+    setSignInNotice(null);
     await signOut(auth);
   };
 
@@ -201,8 +326,26 @@ function DriveIqApp() {
     return (
       <SignInScreen
         onGoogleSignIn={handleGoogleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
         loading={signInLoading}
         error={signInError}
+        notice={signInNotice}
+      />
+    );
+  }
+
+  if (!emailVerified) {
+    return (
+      <VerifyEmailScreen
+        email={firebaseUser.email ?? ''}
+        loading={signInLoading}
+        error={signInError}
+        notice={signInNotice}
+        onCheckVerified={handleCheckVerified}
+        onResendVerification={handleResendVerification}
+        onSignOut={handleSignOut}
       />
     );
   }
